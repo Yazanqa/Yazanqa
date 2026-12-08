@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "passport-skills": {
+      "source": {
+        "source": "github",
+        "repo": "postmanlabs/passport-skills"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "passport@passport-skills": true
+  }
+}
