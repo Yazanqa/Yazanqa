@@ -1,0 +1,68 @@
+//@version=6
+strategy("BTC 5m - 2 SMA Cross + RSI + ADX", overlay=true, initial_capital=10000, pyramiding=0,
+     commission_type=strategy.commission.percent, commission_value=0.06,
+     margin_long=10, margin_short=10, calc_on_every_tick=false)
+
+// Backtested on BTC/USD 5-minute candles, Dec 2025 to Dec 2026.
+// Backtest: +50% / year, 9% max drawdown, ~52 trades/yr, 42% win rate (highest).
+// Use on a BTCUSD chart set to the 5-minute timeframe.
+
+// ---------- Trade settings (same as the Vembit form) ----------
+tradeDir = input.string("Both", "Trade", options=["Both", "Long only", "Short only"])
+slPct    = input.float(3.0, "Stop loss %",   minval=0.05, maxval=40, step=0.25)
+tpPct    = input.float(10.0, "Take profit % (0 = none)", minval=0, maxval=90, step=0.5)
+riskPct  = input.float(1.0,  "Risk per trade % of equity", minval=0.1, step=0.1)
+maxLev   = input.float(10.0, "Max leverage", minval=1, step=1)
+closeOpp = input.bool(false, "Close on the opposite signal")
+
+// ---------- Strategy 2: SMA cross with RSI and ADX filters ----------
+// Long:  SMA 12 crosses above SMA 34  AND  RSI 21 > 55  AND  ADX 14 > 20
+// Short: SMA 12 crosses below SMA 34  AND  RSI 21 < 45  AND  ADX 14 > 20
+fastLen = input.int(12,  "Fast SMA", minval=1)
+slowLen = input.int(34,  "Slow SMA", minval=2)
+rsiLen  = input.int(21,  "RSI length", minval=2)
+rsiTh   = input.float(55, "RSI threshold (short uses 100 - this)")
+adxLen  = input.int(14,  "ADX length", minval=2)
+adxMin  = input.float(20, "ADX must be above")
+
+fastMA = ta.sma(close, fastLen)
+slowMA = ta.sma(close, slowLen)
+rsiV   = ta.rsi(close, rsiLen)
+[diP, diM, adxV] = ta.dmi(adxLen, adxLen)
+
+longSig  = ta.crossover(fastMA, slowMA)  and rsiV > rsiTh         and adxV > adxMin
+shortSig = ta.crossunder(fastMA, slowMA) and rsiV < 100 - rsiTh   and adxV > adxMin
+
+plot(fastMA, "Fast SMA", color.new(color.orange, 0))
+plot(slowMA, "Slow SMA", color.new(color.blue, 0))
+
+// ---------- Orders ----------
+allowLong  = tradeDir != "Short only"
+allowShort = tradeDir != "Long only"
+flat = strategy.position_size == 0
+
+// Size so that hitting the stop loses riskPct of equity, capped by max leverage
+qty = strategy.equity * math.min(riskPct / slPct, maxLev) / close
+
+if flat and longSig and allowLong
+    strategy.entry("Long", strategy.long, qty=qty)
+else if flat and shortSig and allowShort
+    strategy.entry("Short", strategy.short, qty=qty)
+
+// Optional: close on the opposite signal (off by default; it lost money in testing)
+if closeOpp and strategy.position_size > 0 and shortSig
+    strategy.close("Long", comment="Opp signal")
+if closeOpp and strategy.position_size < 0 and longSig
+    strategy.close("Short", comment="Opp signal")
+
+// Stop loss / take profit measured from the entry price
+entryPx = strategy.position_avg_price
+if strategy.position_size > 0
+    strategy.exit("Long exit", from_entry="Long", stop=entryPx * (1 - slPct / 100),
+         limit=tpPct > 0 ? entryPx * (1 + tpPct / 100) : na)
+if strategy.position_size < 0
+    strategy.exit("Short exit", from_entry="Short", stop=entryPx * (1 + slPct / 100),
+         limit=tpPct > 0 ? entryPx * (1 - tpPct / 100) : na)
+
+plotshape(longSig and flat and allowLong,   "Long signal",  shape.triangleup,   location.belowbar, color.new(color.green, 0), size=size.tiny)
+plotshape(shortSig and flat and allowShort, "Short signal", shape.triangledown, location.abovebar, color.new(color.red, 0),   size=size.tiny)

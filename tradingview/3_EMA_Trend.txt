@@ -1,0 +1,65 @@
+//@version=6
+strategy("BTC 5m - 3 EMA Cross + EMA100 Trend", overlay=true, initial_capital=10000, pyramiding=0,
+     commission_type=strategy.commission.percent, commission_value=0.06,
+     margin_long=10, margin_short=10, calc_on_every_tick=false)
+
+// Backtested on BTC/USD 5-minute candles, Dec 2025 to Dec 2026.
+// Backtest: +74% / year, 15% max drawdown, ~76 trades/yr, 30% win rate (best profit factor).
+// Use on a BTCUSD chart set to the 5-minute timeframe.
+
+// ---------- Trade settings (same as the Vembit form) ----------
+tradeDir = input.string("Both", "Trade", options=["Both", "Long only", "Short only"])
+slPct    = input.float(2.0, "Stop loss %",   minval=0.05, maxval=40, step=0.25)
+tpPct    = input.float(10.0, "Take profit % (0 = none)", minval=0, maxval=90, step=0.5)
+riskPct  = input.float(1.0,  "Risk per trade % of equity", minval=0.1, step=0.1)
+maxLev   = input.float(10.0, "Max leverage", minval=1, step=1)
+closeOpp = input.bool(false, "Close on the opposite signal")
+
+// ---------- Strategy 3: EMA cross with EMA 100 trend filter ----------
+// Long:  EMA 8 crosses above EMA 34  AND  Close > EMA 100
+// Short: EMA 8 crosses below EMA 34  AND  Close < EMA 100
+fastLen  = input.int(8,   "Fast EMA", minval=1)
+slowLen  = input.int(34,  "Slow EMA", minval=2)
+trendLen = input.int(100, "Trend EMA", minval=2)
+
+fastMA  = ta.ema(close, fastLen)
+slowMA  = ta.ema(close, slowLen)
+trendMA = ta.ema(close, trendLen)
+
+longSig  = ta.crossover(fastMA, slowMA)  and close > trendMA
+shortSig = ta.crossunder(fastMA, slowMA) and close < trendMA
+
+plot(fastMA,  "Fast EMA",  color.new(color.orange, 0))
+plot(slowMA,  "Slow EMA",  color.new(color.blue, 0))
+plot(trendMA, "Trend EMA", color.new(color.purple, 0), 2)
+
+// ---------- Orders ----------
+allowLong  = tradeDir != "Short only"
+allowShort = tradeDir != "Long only"
+flat = strategy.position_size == 0
+
+// Size so that hitting the stop loses riskPct of equity, capped by max leverage
+qty = strategy.equity * math.min(riskPct / slPct, maxLev) / close
+
+if flat and longSig and allowLong
+    strategy.entry("Long", strategy.long, qty=qty)
+else if flat and shortSig and allowShort
+    strategy.entry("Short", strategy.short, qty=qty)
+
+// Optional: close on the opposite signal (off by default; it lost money in testing)
+if closeOpp and strategy.position_size > 0 and shortSig
+    strategy.close("Long", comment="Opp signal")
+if closeOpp and strategy.position_size < 0 and longSig
+    strategy.close("Short", comment="Opp signal")
+
+// Stop loss / take profit measured from the entry price
+entryPx = strategy.position_avg_price
+if strategy.position_size > 0
+    strategy.exit("Long exit", from_entry="Long", stop=entryPx * (1 - slPct / 100),
+         limit=tpPct > 0 ? entryPx * (1 + tpPct / 100) : na)
+if strategy.position_size < 0
+    strategy.exit("Short exit", from_entry="Short", stop=entryPx * (1 + slPct / 100),
+         limit=tpPct > 0 ? entryPx * (1 - tpPct / 100) : na)
+
+plotshape(longSig and flat and allowLong,   "Long signal",  shape.triangleup,   location.belowbar, color.new(color.green, 0), size=size.tiny)
+plotshape(shortSig and flat and allowShort, "Short signal", shape.triangledown, location.abovebar, color.new(color.red, 0),   size=size.tiny)

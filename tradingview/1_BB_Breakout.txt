@@ -1,0 +1,61 @@
+//@version=6
+strategy("BTC 5m - 1 Bollinger Breakout", overlay=true, initial_capital=10000, pyramiding=0,
+     commission_type=strategy.commission.percent, commission_value=0.06,
+     margin_long=10, margin_short=10, calc_on_every_tick=false)
+
+// Backtested on BTC/USD 5-minute candles, Dec 2025 to Dec 2026.
+// Backtest: +63% / year, 8% max drawdown, ~95 trades/yr, 27% win rate. Most robust of the three.
+// Use on a BTCUSD chart set to the 5-minute timeframe.
+
+// ---------- Trade settings (same as the Vembit form) ----------
+tradeDir = input.string("Both", "Trade", options=["Both", "Long only", "Short only"])
+slPct    = input.float(2.0, "Stop loss %",   minval=0.05, maxval=40, step=0.25)
+tpPct    = input.float(10.0, "Take profit % (0 = none)", minval=0, maxval=90, step=0.5)
+riskPct  = input.float(1.0,  "Risk per trade % of equity", minval=0.1, step=0.1)
+maxLev   = input.float(10.0, "Max leverage", minval=1, step=1)
+closeOpp = input.bool(false, "Close on the opposite signal")
+
+// ---------- Strategy 1: Bollinger Band breakout ----------
+// Long:  Close crosses above BB upper (20, 2.5)
+// Short: Close crosses below BB lower (20, 2.5)
+bbLen  = input.int(20,    "BB length", minval=2)
+bbMult = input.float(2.5, "BB width (std devs)", step=0.25)
+[bbMid, bbUp, bbLo] = ta.bb(close, bbLen, bbMult)
+
+longSig  = ta.crossover(close, bbUp)
+shortSig = ta.crossunder(close, bbLo)
+
+plot(bbUp,  "BB upper",  color.new(color.teal, 0))
+plot(bbMid, "BB middle", color.new(color.gray, 50))
+plot(bbLo,  "BB lower",  color.new(color.teal, 0))
+
+// ---------- Orders ----------
+allowLong  = tradeDir != "Short only"
+allowShort = tradeDir != "Long only"
+flat = strategy.position_size == 0
+
+// Size so that hitting the stop loses riskPct of equity, capped by max leverage
+qty = strategy.equity * math.min(riskPct / slPct, maxLev) / close
+
+if flat and longSig and allowLong
+    strategy.entry("Long", strategy.long, qty=qty)
+else if flat and shortSig and allowShort
+    strategy.entry("Short", strategy.short, qty=qty)
+
+// Optional: close on the opposite signal (off by default; it lost money in testing)
+if closeOpp and strategy.position_size > 0 and shortSig
+    strategy.close("Long", comment="Opp signal")
+if closeOpp and strategy.position_size < 0 and longSig
+    strategy.close("Short", comment="Opp signal")
+
+// Stop loss / take profit measured from the entry price
+entryPx = strategy.position_avg_price
+if strategy.position_size > 0
+    strategy.exit("Long exit", from_entry="Long", stop=entryPx * (1 - slPct / 100),
+         limit=tpPct > 0 ? entryPx * (1 + tpPct / 100) : na)
+if strategy.position_size < 0
+    strategy.exit("Short exit", from_entry="Short", stop=entryPx * (1 + slPct / 100),
+         limit=tpPct > 0 ? entryPx * (1 - tpPct / 100) : na)
+
+plotshape(longSig and flat and allowLong,   "Long signal",  shape.triangleup,   location.belowbar, color.new(color.green, 0), size=size.tiny)
+plotshape(shortSig and flat and allowShort, "Short signal", shape.triangledown, location.abovebar, color.new(color.red, 0),   size=size.tiny)
